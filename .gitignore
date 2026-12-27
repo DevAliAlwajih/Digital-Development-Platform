@@ -1,0 +1,45 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Production and local build outputs
+dist/
+dist-client/
+client/
+build/
+.vite/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Uploads and persistent user data
+uploads/*
+!uploads/.gitkeep
+backend/uploads/*
+!backend/uploads/.gitkeep
+/data/
+backups/
+
+# Logs and runtime caches
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Test and coverage artifacts
+test-results/
+.last-run.json
+coverage/
+qa-shots/
+frontend/qa-shots/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Installers / binaries
+*.exe
