@@ -11,36 +11,43 @@ if (fs.existsSync(envPath)) {
 import * as nodemailer from 'nodemailer';
 
 async function main() {
-  const to = (process.argv[2] ?? '').trim();
-  if (!to) {
-    console.error('Usage: npm run mail:test -- you@example.com');
+  const to = (process.argv[2] ?? process.env.ADMIN_EMAIL ?? '').trim();
+
+  if (!process.env.SMTP_HOST) {
+    console.error('✗ SMTP_HOST is not set. Check your environment or .env file.');
     process.exit(1);
   }
 
-  if (!process.env.SMTP_HOST) {
-    console.error('SMTP_HOST is not set. Check your .env file.');
-    process.exit(1);
-  }
+  const port = Number(process.env.SMTP_PORT) || 587;
+  const secure = port === 465;
 
   const transport = nodemailer.createTransport({
     host: process.env.SMTP_HOST,
-    port: Number(process.env.SMTP_PORT) || 587,
-    secure: Number(process.env.SMTP_PORT) === 465,
+    port,
+    secure,
     auth: process.env.SMTP_USER
       ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
       : undefined,
   });
 
   try {
-    await transport.sendMail({
-      from: process.env.MAIL_FROM || 'Portfolio <no-reply@localhost>',
-      to,
-      subject: 'Portfolio – SMTP test',
-      text: `This is a test email from the Portfolio backend.\nSent at: ${new Date().toISOString()}`,
-    });
-    console.log(`✓ Test email sent to ${to}`);
+    console.log(`Testing SMTP connection to ${process.env.SMTP_HOST}:${port}...`);
+    await transport.verify();
+    console.log('✓ SMTP server connection and credentials verified successfully.');
+
+    if (to) {
+      await transport.sendMail({
+        from: process.env.MAIL_FROM || 'Portfolio <no-reply@localhost>',
+        to,
+        subject: 'Portfolio – SMTP test',
+        text: `This is a test email from the Portfolio backend.\nSent at: ${new Date().toISOString()}`,
+      });
+      console.log(`✓ Test email sent successfully to ${to}`);
+    } else {
+      console.log('ℹ No recipient specified. To send a test email, run: npm run smtp:test -- you@example.com');
+    }
   } catch (err: any) {
-    console.error(`✗ Failed to send: ${err.message}`);
+    console.error(`✗ SMTP test failed: ${err.message}`);
     process.exit(1);
   }
 }

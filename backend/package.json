@@ -12,7 +12,8 @@
     "seed": "ts-node prisma/seed.ts",
     "admin:set-email": "ts-node scripts/set-admin-email.ts",
     "admin:set-password": "ts-node scripts/set-admin-password.ts",
-    "mail:test": "ts-node scripts/send-test-mail.ts"
+    "mail:test": "ts-node scripts/send-test-mail.ts",
+    "smtp:test": "ts-node scripts/send-test-mail.ts"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.0",
