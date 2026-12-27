@@ -4,7 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { join } from 'path';
-import { existsSync } from 'fs';
+import { existsSync, mkdirSync } from 'fs';
 import * as express from 'express';
 import { AppModule } from './app.module';
 
@@ -19,25 +19,40 @@ async function bootstrap() {
     );
   }
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  app.set('trust proxy', 1);
+  app.enableShutdownHooks();
   app.setGlobalPrefix('api');
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
-  app.enableCors({
-    origin: (process.env.CORS_ORIGIN || 'http://localhost:5173').split(','),
-    credentials: false,
-  });
+
+  if (process.env.NODE_ENV === 'production') {
+    const prodOrigin = process.env.PUBLIC_SITE_URL || false;
+    app.enableCors({
+      origin: prodOrigin,
+      credentials: false,
+    });
+  } else {
+    app.enableCors({
+      origin: (process.env.CORS_ORIGIN || 'http://localhost:5173').split(','),
+      credentials: false,
+    });
+  }
 
   // Uploaded images and downloadable files
+  const uploadsDir = process.env.UPLOADS_DIR || join(process.cwd(), 'uploads');
+  if (!existsSync(uploadsDir)) mkdirSync(uploadsDir, { recursive: true });
   app.use(
     '/uploads',
     (_req: express.Request, res: express.Response, next: express.NextFunction) => {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       next();
     },
-    express.static(join(process.cwd(), 'uploads')),
+    express.static(uploadsDir),
   );
 
   // Serve the built React app from the same server when it exists
-  const dist = join(process.cwd(), '..', 'frontend', 'dist');
+  const dist = process.env.FRONTEND_DIST || (existsSync(join(process.cwd(), '..', 'frontend', 'dist'))
+    ? join(process.cwd(), '..', 'frontend', 'dist')
+    : join(process.cwd(), 'client'));
   if (existsSync(dist)) {
     app.use(express.static(dist));
     app.use((req: express.Request, res: express.Response, next: express.NextFunction) => {

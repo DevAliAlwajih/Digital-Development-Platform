@@ -1,0 +1,16 @@
+node_modules
+.git
+.github
+.env
+.env.production
+.env.local
+.env.*.local
+uploads
+backend/uploads
+backups
+deploy
+*.log
+test-results
+qa-shots
+frontend/qa-shots
+.vite

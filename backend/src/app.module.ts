@@ -10,6 +10,7 @@ import { AuthController } from './auth/auth.controller';
 import { AuthService } from './auth/auth.service';
 import { PublicController } from './public/public.controller';
 import { AdminController } from './admin/admin.controller';
+import { HealthController } from './health/health.controller';
 
 @Module({
   imports: [
@@ -21,7 +22,7 @@ import { AdminController } from './admin/admin.controller';
       signOptions: { expiresIn: '12h' },
     }),
   ],
-  controllers: [AuthController, PublicController, AdminController],
+  controllers: [AuthController, PublicController, AdminController, HealthController],
   providers: [
     PrismaService,
     MailService,
