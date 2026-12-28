@@ -1,10 +1,10 @@
 import {
-  BadRequestException, Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseIntPipe,
-  Post, Put, UploadedFile, UseGuards, UseInterceptors,
+  BadRequestException, Body, Controller, Delete, Get, HttpCode, InternalServerErrorException, NotFoundException, Param, ParseIntPipe,
+  Post, Put, ServiceUnavailableException, UploadedFile, UseGuards, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
-import { randomBytes } from 'crypto';
+import { memoryStorage } from 'multer';
+import { v2 as cloudinary } from 'cloudinary';
 import { existsSync, mkdirSync, unlink } from 'fs';
 import { extname, join } from 'path';
 import { PrismaService } from '../common/prisma.service';
@@ -16,6 +16,36 @@ if (!existsSync(UPLOAD_DIR)) mkdirSync(UPLOAD_DIR, { recursive: true });
 
 const BLOCKED_EXT = new Set(['.html', '.htm', '.js', '.mjs', '.php', '.svg']);
 const WORK_TYPES = ['WEB', 'MOBILE', 'DESKTOP', 'OTHER'];
+const CLOUDINARY_PREFIX = 'https://res.cloudinary.com/';
+
+function isAllowedUploadUrl(url: string) {
+  return url.startsWith(CLOUDINARY_PREFIX) || url.startsWith('/uploads/');
+}
+
+function configureCloudinary() {
+  const cloud_name = process.env.CLOUDINARY_CLOUD_NAME;
+  const api_key = process.env.CLOUDINARY_API_KEY;
+  const api_secret = process.env.CLOUDINARY_API_SECRET;
+  if (!cloud_name || !api_key || !api_secret) {
+    throw new ServiceUnavailableException(
+      'File uploads are not configured (missing CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, or CLOUDINARY_API_SECRET)',
+    );
+  }
+  cloudinary.config({ cloud_name, api_key, api_secret, secure: true });
+}
+
+function extractCloudinaryPublicId(url: string): { publicId: string; rawPublicId: string } | null {
+  try {
+    const pathname = decodeURIComponent(new URL(url).pathname);
+    const match = pathname.match(/\/upload\/(?:v\d+\/)?(.+)$/);
+    if (!match) return null;
+    const rawPublicId = match[1];
+    const publicId = rawPublicId.replace(/\.[^/.]+$/, '');
+    return { publicId, rawPublicId };
+  } catch {
+    return null;
+  }
+}
 
 // Fields the admin may write for each resource. Anything else in the body is dropped.
 // sections is handled by dedicated routes; keep it out of the generic CRUD.
@@ -113,7 +143,9 @@ function validateBlockData(type: BlockType, raw: any): Record<string, any> {
     d.images = raw.images.map((u: any, i: number) => urlField(u, `images[${i}]`, true));
   } else if (type === 'FILE') {
     const url = str(raw.url, 500);
-    if (url && !url.startsWith('/uploads/')) throw new BadRequestException('FILE url must start with /uploads/');
+    if (url && !isAllowedUploadUrl(url)) {
+      throw new BadRequestException('FILE url must start with https://res.cloudinary.com/ or /uploads/');
+    }
     d.url = url;
     d.titleAr = str(raw.titleAr);
     d.titleEn = str(raw.titleEn);
@@ -253,11 +285,7 @@ export class AdminController {
   @Post('upload')
   @UseInterceptors(
     FileInterceptor('file', {
-      storage: diskStorage({
-        destination: UPLOAD_DIR,
-        filename: (_req, file, cb) =>
-          cb(null, randomBytes(12).toString('hex') + extname(file.originalname).toLowerCase().slice(0, 12)),
-      }),
+      storage: memoryStorage(),
       limits: { fileSize: 200 * 1024 * 1024 },
       fileFilter: (_req, file, cb) => {
         const ext = extname(file.originalname).toLowerCase();
@@ -265,10 +293,25 @@ export class AdminController {
       },
     }),
   )
-  upload(@UploadedFile() file?: Express.Multer.File) {
+  async upload(@UploadedFile() file?: Express.Multer.File) {
     if (!file) throw new BadRequestException('No file');
+    configureCloudinary();
+    const result = await new Promise<{ secure_url: string }>((resolve, reject) => {
+      const stream = cloudinary.uploader.upload_stream(
+        { resource_type: 'auto', folder: 'portfolio' },
+        (err, res) => {
+          if (err || !res?.secure_url) {
+            return reject(err || new Error('Cloudinary did not return a secure_url'));
+          }
+          resolve(res);
+        },
+      );
+      stream.end(file.buffer);
+    }).catch((err) => {
+      throw new InternalServerErrorException(`Upload failed: ${err?.message || 'unknown error'}`);
+    });
     return {
-      url: `/uploads/${file.filename}`,
+      url: result.secure_url,
       name: Buffer.from(file.originalname, 'latin1').toString('utf8'),
       size: file.size,
     };
@@ -373,7 +416,7 @@ export class AdminController {
     if (!work) throw new NotFoundException();
     const name = String(body?.name || '').slice(0, 200);
     const url = String(body?.url || '');
-    if (!name || !url.startsWith('/uploads/')) throw new BadRequestException('Upload the file first');
+    if (!name || !isAllowedUploadUrl(url)) throw new BadRequestException('Upload the file first');
     return this.prisma.workFile.create({ data: { workId: id, name, url, size: Number(body?.size) || 0 } });
   }
 
@@ -382,8 +425,23 @@ export class AdminController {
     const f = await this.prisma.workFile.findUnique({ where: { id } });
     if (!f) return { ok: true };
     await this.prisma.workFile.delete({ where: { id } });
-    const path = join(UPLOAD_DIR, f.url.replace('/uploads/', '').replace(/[^\w.\-]/g, ''));
-    unlink(path, () => undefined);
+    if (f.url.startsWith(CLOUDINARY_PREFIX)) {
+      try {
+        configureCloudinary();
+        const ids = extractCloudinaryPublicId(f.url);
+        if (ids) {
+          const imgRes = await cloudinary.uploader.destroy(ids.publicId, { resource_type: 'image' });
+          if (imgRes?.result !== 'ok') {
+            await cloudinary.uploader.destroy(ids.rawPublicId, { resource_type: 'raw' });
+          }
+        }
+      } catch {
+        // Best-effort cleanup: DB record is already deleted.
+      }
+    } else if (f.url.startsWith('/uploads/')) {
+      const path = join(UPLOAD_DIR, f.url.replace('/uploads/', '').replace(/[^\w.\-]/g, ''));
+      unlink(path, () => undefined);
+    }
     return { ok: true };
   }
 
