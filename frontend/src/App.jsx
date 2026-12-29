@@ -829,7 +829,6 @@ export default function App() {
         <Brand />
         <div>
           <button className="lang" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}>{t('lang')}</button>
-          <Link className="lang" to="/admin">{t('admin')}</Link>
         </div>
       </header>
 
